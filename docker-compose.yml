@@ -1,0 +1,47 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file: .env
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: sh -c "composer install && php artisan migrate --force --seed && php artisan serve --host=0.0.0.0 --port=8000"
+    # Healthy only once migrations ran and the server answers: the worker waits for it.
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://localhost:8000/up') === false ? 1 : 0);"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  worker:
+    build: .
+    env_file: .env
+    volumes:
+      - .:/app
+    depends_on:
+      app:
+        condition: service_healthy
+    command: php artisan queue:work --tries=5 --sleep=1
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: whatsapp_agent
+      POSTGRES_USER: whatsapp
+      POSTGRES_PASSWORD: secret
+    ports:
+      - "${FORWARD_DB_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U whatsapp -d whatsapp_agent"]
+      interval: 3s
+      retries: 10
+
+volumes:
+  pgdata:
